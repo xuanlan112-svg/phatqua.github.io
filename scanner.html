@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Quét QR Phát Quà</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root {
+      --primary: #0f766e; --danger: #dc2626; --warn: #d97706;
+      --bg: #f1f5f9; --card: #ffffff; --text: #0f172a; --muted: #64748b;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 12px; }
+    .wrap { max-width: 480px; margin: 0 auto; }
+    .card { background: var(--card); border-radius: 16px; padding: 18px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
+    input, button { width: 100%; padding: 13px 14px; border-radius: 12px; font-size: 16px; margin-top: 8px; }
+    input { border: 1.5px solid #cbd5e1; outline: none; background: #fff; }
+    input:focus { border-color: var(--primary); }
+    button { border: none; font-weight: 600; cursor: pointer; background: var(--primary); color: #fff; }
+    button:disabled { opacity: 0.6; }
+    .btn-danger { background: var(--danger); }
+    .btn-secondary { background: #475569; }
+    .btn-outline { background: #fff; color: var(--warn); border: 1.5px solid var(--warn); }
+    .btn-sm { width: auto; padding: 7px 12px; font-size: 13px; margin-top: 0; border-radius: 8px; }
+    .hidden { display: none !important; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .gift-box { background: #f0fdfa; border: 2px dashed var(--primary); padding: 14px; border-radius: 12px; text-align: center; margin: 12px 0; font-size: 19px; font-weight: 800; color: var(--primary); }
+    .alert { padding: 12px 14px; border-radius: 10px; margin-top: 12px; font-size: 14px; line-height: 1.4; }
+    .alert-err { background: #fee2e2; color: #991b1b; border-left: 4px solid var(--danger); }
+    .alert-ok { background: #dcfce7; color: #166534; border-left: 4px solid #16a34a; }
+    .alert-info { background: #e0f2fe; color: #075985; border-left: 4px solid #0284c7; }
+    .row { display: flex; gap: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- Đăng nhập -->
+    <div id="view-login" class="card">
+      <h2 style="text-align:center; margin-top:0;">🔐 Đăng nhập Cán bộ</h2>
+      <input type="text" id="login-user" placeholder="Tên đăng nhập (VD: canbo1)">
+      <input type="password" id="login-pass" placeholder="Mật khẩu">
+      <button id="btn-login" onclick="doLogin()">Đăng nhập</button>
+      <div id="login-msg"></div>
+    </div>
+
+    <!-- Quét QR -->
+    <div id="view-scan" class="card hidden">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div>
+          <h3 style="margin:0;">📷 Quét QR Phát Quà</h3>
+          <div id="staff-info" style="font-size:13px; color:var(--muted); margin-top:2px;"></div>
+        </div>
+        <button onclick="logout()" class="btn-secondary btn-sm">Đăng xuất</button>
+      </div>
+
+      <div id="reader" style="width:100%; border-radius:12px; overflow:hidden; margin-top:12px; background:#0f172a; min-height:60px;"></div>
+      <button id="btn-scan-toggle" onclick="toggleScanner()">Bật Camera Quét QR</button>
+
+      <input type="file" id="qr-file-input" accept="image/*" capture="environment" class="hidden" onchange="scanQRFromFile(event)">
+      <button onclick="document.getElementById('qr-file-input').click()" class="btn-outline">📸 Chụp ảnh mã QR (Dự phòng)</button>
+
+      <hr style="border:none; border-top:1px solid #e2e8f0; margin:16px 0;">
+      <div style="font-size:13px; font-weight:600; color:#334155;">Hoặc nhập tay / máy quét MSNV:</div>
+      <div class="row">
+        <input type="text" id="manual-msnv" placeholder="VD: NV001" style="text-transform:uppercase; margin-top:0;" onkeydown="if(event.key==='Enter') checkManual()">
+        <button onclick="checkManual()" style="width:115px; margin-top:0;">Kiểm tra</button>
+      </div>
+
+      <div id="confirm-box" class="hidden" style="margin-top:14px; border:2px solid var(--primary); background:#f8fafc; padding:14px; border-radius:14px;">
+        <div id="confirm-content"></div>
+        <div id="confirm-actions" class="row" style="margin-top:12px;">
+          <button id="btn-confirm" onclick="confirmGift()">✅ XÁC NHẬN PHÁT</button>
+          <button onclick="cancelGift()" class="btn-danger" style="width:110px;">❌ HỦY</button>
+        </div>
+      </div>
+      <div id="scan-msg"></div>
+    </div>
+  </div>
+
+  <script>
+    // Thay bằng URL Web App (/exec) của Google Apps Script
+    const API_URL = 'https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec';
+
+    let sessionToken = sessionStorage.getItem('qr_scan_token') || '';
+    let currentUser = JSON.parse(sessionStorage.getItem('qr_scan_user') || 'null');
+    let html5QrCode = null;
+    let isScanning = false;
+    let pendingEmployee = null;
+
+    window.onload = function () {
+      if (sessionToken && currentUser) showScanView();
+    };
+
+    async function callApi(payload) {
+      // Dùng text/plain để tránh preflight OPTIONS gây lỗi redirect của Apps Script
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.unauthorized) {
+        logout();
+      }
+      return data;
+    }
+
+    async function doLogin() {
+      const username = document.getElementById('login-user').value.trim();
+      const password = document.getElementById('login-pass').value.trim();
+      const msg = document.getElementById('login-msg');
+      const btn = document.getElementById('btn-login');
+      if (!username || !password) return;
+
+      btn.disabled = true;
+      msg.innerHTML = '<div class="alert alert-info">Đang đăng nhập...</div>';
+      try {
+        const res = await callApi({ action: 'login', username, password });
+        if (!res.success) {
+          msg.innerHTML = `<div class="alert alert-err">${res.message}</div>`;
+          return;
+        }
+        sessionToken = res.token;
+        currentUser = res.user;
+        sessionStorage.setItem('qr_scan_token', sessionToken);
+        sessionStorage.setItem('qr_scan_user', JSON.stringify(currentUser));
+        msg.innerHTML = '';
+        showScanView();
+      } catch (err) {
+        msg.innerHTML = `<div class="alert alert-err">Không kết nối được API: ${err.message}</div>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function showScanView() {
+      document.getElementById('view-login').classList.add('hidden');
+      document.getElementById('view-scan').classList.remove('hidden');
+      document.getElementById('staff-info').innerText = `${currentUser.hoTen} • ${currentUser.line}`;
+    }
+
+    function logout() {
+      stopScanner();
+      sessionToken = '';
+      currentUser = null;
+      sessionStorage.removeItem('qr_scan_token');
+      sessionStorage.removeItem('qr_scan_user');
+      document.getElementById('view-scan').classList.add('hidden');
+      document.getElementById('view-login').classList.remove('hidden');
+    }
+
+    function toggleScanner() {
+      if (isScanning) stopScanner();
+      else startScanner();
+    }
+
+    function startScanner() {
+      const msg = document.getElementById('scan-msg');
+      msg.innerHTML = '';
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        msg.innerHTML = '<div class="alert alert-err">Trình duyệt không hỗ trợ Camera. Hãy mở bằng Chrome/Safari HTTPS hoặc dùng nút Chụp ảnh mã QR.</div>';
+        return;
+      }
+      if (!html5QrCode) html5QrCode = new Html5Qrcode('reader');
+      html5QrCode.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => {
+          stopScanner();
+          checkEmployee(decodedText.trim().toUpperCase());
+        },
+        () => {}
+      ).then(() => {
+        isScanning = true;
+        const btn = document.getElementById('btn-scan-toggle');
+        btn.innerText = 'Tắt Camera';
+        btn.classList.add('btn-secondary');
+      }).catch((err) => {
+        msg.innerHTML = `<div class="alert alert-err">Lỗi mở Camera (${err.name || 'Error'}). Hãy kiểm tra quyền truy cập hoặc dùng Chụp ảnh mã QR.</div>`;
+      });
+    }
+
+    function stopScanner() {
+      if (html5QrCode && isScanning) {
+        html5QrCode.stop().then(() => {
+          isScanning = false;
+          const btn = document.getElementById('btn-scan-toggle');
+          btn.innerText = 'Bật Camera Quét QR';
+          btn.classList.remove('btn-secondary');
+        }).catch(() => {});
+      }
+    }
+
+    function scanQRFromFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!html5QrCode) html5QrCode = new Html5Qrcode('reader');
+      document.getElementById('scan-msg').innerHTML = '<div class="alert alert-info">Đang đọc mã QR từ ảnh...</div>';
+      html5QrCode.scanFile(file, true)
+        .then((decodedText) => {
+          document.getElementById('scan-msg').innerHTML = '';
+          checkEmployee(decodedText.trim().toUpperCase());
+        })
+        .catch(() => {
+          document.getElementById('scan-msg').innerHTML = '<div class="alert alert-err">Không đọc được mã QR. Vui lòng chụp rõ hơn hoặc nhập tay MSNV.</div>';
+        })
+        .finally(() => {
+          event.target.value = '';
+        });
+    }
+
+    function checkManual() {
+      const msnv = document.getElementById('manual-msnv').value.trim().toUpperCase();
+      if (msnv) checkEmployee(msnv);
+    }
+
+    async function checkEmployee(msnv) {
+      const box = document.getElementById('confirm-box');
+      const content = document.getElementById('confirm-content');
+      const actions = document.getElementById('confirm-actions');
+      document.getElementById('scan-msg').innerHTML = '';
+      box.classList.remove('hidden');
+      content.innerHTML = 'Đang kiểm tra dữ liệu...';
+      actions.classList.add('hidden');
+      pendingEmployee = null;
+
+      try {
+        const res = await callApi({ action: 'lookup', token: sessionToken, msnv });
+        if (!res.success) {
+          content.innerHTML = `<div class="alert alert-err" style="margin-top:0;">${res.message}</div>`;
+          return;
+        }
+        const emp = res.employee;
+        pendingEmployee = emp;
+        if (emp.trangThai === 'Đã nhận') {
+          content.innerHTML = `<div class="alert alert-err" style="margin-top:0;"><strong>⚠️ ĐÃ NHẬN QUÀ!</strong><br><b>${emp.hoTen}</b> (${emp.msnv})<br>Lúc: ${emp.thoiGianNhan}<br>Người phát: ${emp.nguoiPhat} (${emp.line})</div>`;
+        } else {
+          content.innerHTML = `
+            <div style="text-align:center;">
+              <span class="badge badge-ok">HỢP LỆ - CHƯA NHẬN QUÀ</span>
+              <h2 style="margin:8px 0 4px;">${emp.hoTen}</h2>
+              <div>MSNV: <b>${emp.msnv}</b> • ${emp.phongBan}</div>
+              <div class="gift-box">🎁 ${emp.loaiQua}</div>
+            </div>`;
+          actions.classList.remove('hidden');
+        }
+      } catch (err) {
+        content.innerHTML = `<div class="alert alert-err" style="margin-top:0;">Lỗi kiểm tra: ${err.message}</div>`;
+      }
+    }
+
+    async function confirmGift() {
+      if (!pendingEmployee) return;
+      const btn = document.getElementById('btn-confirm');
+      btn.disabled = true;
+      btn.innerText = 'Đang lưu...';
+      try {
+        const res = await callApi({
+          action: 'confirm',
+          token: sessionToken,
+          msnv: pendingEmployee.msnv,
+          ghiChu: ''
+        });
+        document.getElementById('confirm-box').classList.add('hidden');
+        document.getElementById('manual-msnv').value = '';
+        document.getElementById('scan-msg').innerHTML = res.success
+          ? `<div class="alert alert-ok">✅ ${res.message}</div>`
+          : `<div class="alert alert-err">⚠️ ${res.message}</div>`;
+        pendingEmployee = null;
+      } catch (err) {
+        document.getElementById('scan-msg').innerHTML = `<div class="alert alert-err">Lỗi lưu: ${err.message}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '✅ XÁC NHẬN PHÁT';
+      }
+    }
+
+    async function cancelGift() {
+      if (pendingEmployee) {
+        try {
+          await callApi({
+            action: 'cancel',
+            token: sessionToken,
+            msnv: pendingEmployee.msnv,
+            reason: 'Cán bộ bấm hủy trên scanner'
+          });
+        } catch (_) {}
+      }
+      document.getElementById('confirm-box').classList.add('hidden');
+      document.getElementById('scan-msg').innerHTML = '<div class="alert alert-err">Đã hủy thao tác phát quà.</div>';
+      pendingEmployee = null;
+    }
+  </script>
+</body>
+</html>
